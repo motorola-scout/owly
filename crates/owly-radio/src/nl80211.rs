@@ -23,6 +23,10 @@ const CMD_GET_REG: u8 = 31;
 const CMD_JOIN_IBSS: u8 = 43;
 const CMD_LEAVE_IBSS: u8 = 44;
 const CMD_DISCONNECT: u8 = 48;
+const CMD_GET_SCAN: u8 = 32;
+const ATTR_BSS: u16 = 47;
+const BSS_FREQUENCY: u16 = 2;
+const BSS_STATUS: u16 = 9;
 
 const ATTR_WIPHY: u16 = 1;
 const ATTR_WIPHY_NAME: u16 = 2;
@@ -415,6 +419,21 @@ impl Nl80211 {
         msgs.iter()
             .find_map(|m| Interface::parse(m))
             .ok_or_else(|| io::Error::other(format!("no interface {ifindex}")))
+    }
+
+    /// The frequency of the BSS a station is associated with, from the
+    /// scan results, for drivers that don't report the station's channel
+    /// in `NL80211_CMD_GET_INTERFACE` (MediaTek gen4m).
+    pub fn associated_freq(&mut self, ifindex: u32) -> io::Result<Option<u32>> {
+        let mut a = Attrs::new();
+        a.u32(ATTR_IFINDEX, ifindex);
+        let msgs = self.genl.request(CMD_GET_SCAN, NLM_F_DUMP, &a)?;
+        Ok(msgs.iter().find_map(|m| {
+            let bss = attr(m, ATTR_BSS)?;
+            // Associated (1) or IBSS-joined (2); authenticated (0) isn't.
+            let status = attr(bss, BSS_STATUS).and_then(as_u32)?;
+            (status != 0).then(|| attr(bss, BSS_FREQUENCY).and_then(as_u32))?
+        }))
     }
 
     /// Adds an interface on a wiphy; returns its index.

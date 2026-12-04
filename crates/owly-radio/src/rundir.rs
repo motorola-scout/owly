@@ -22,7 +22,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// The runtime directory of the system's radio session.
+#[cfg(not(target_os = "android"))]
 pub const RUN_DIR: &str = "/run/owly";
+/// Android has no /run.
+#[cfg(target_os = "android")]
+pub const RUN_DIR: &str = "/data/adb/owly/run";
 
 #[derive(Debug, Clone)]
 pub struct RunDir {

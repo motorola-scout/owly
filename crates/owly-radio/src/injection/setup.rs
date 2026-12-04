@@ -107,7 +107,10 @@ impl Setup<'_> {
         })?;
         let channel =
             social_channel(freq).ok_or_else(|| Error::not_now(probe::wrong_channel(freq)))?;
-        let sta_mac = self.station_mac()?;
+        let sta_mac = match self.settings.awdl_mac {
+            Some(mac) => mac,
+            None => self.station_mac()?,
+        };
 
         if self
             .settings
@@ -340,6 +343,19 @@ impl Setup<'_> {
     }
 
     /// Adds the monitor interface AWDL injects through.
+    #[cfg(target_os = "android")]
+    fn monitor(&mut self, _kind: Kind, _mac: MacAddr) -> Result<(), Error> {
+        if !self.ops.exists(MONITOR) {
+            return Err(Error::no_radio(format!(
+                "{MONITOR} isn't there: load the AWDL driver and run awdl_ctl first."
+            )));
+        }
+        self.ops
+            .set_up(MONITOR, true)
+            .map_err(|e| Error::no_radio(format!("Couldn't bring up {MONITOR}: {e}")))
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn monitor(&mut self, kind: Kind, mac: MacAddr) -> Result<(), Error> {
         let ops = self.ops;
         if ops.exists(MONITOR) {

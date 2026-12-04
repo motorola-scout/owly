@@ -226,7 +226,10 @@ pub fn card(ops: &dyn Ops, station: &Station) -> Option<Card> {
         ibss: w.supports(IfType::Adhoc),
         ap: w.supports(IfType::Ap),
         active_monitor: w.active_monitor,
-        monitor_beside_station: w.allows(&[IfType::Station, IfType::Monitor]),
+        // On Android the scout driver provides its own monitor, awdlmon0,
+        // outside cfg80211's interface combinations.
+        monitor_beside_station: cfg!(target_os = "android")
+            || w.allows(&[IfType::Station, IfType::Monitor]),
         ibss_beside_station: w.allows(&[IfType::Station, IfType::Adhoc, IfType::Monitor]),
         go_beside_station: w.allows_on(&[IfType::Station, IfType::P2pGo, IfType::Monitor], 2),
         self_managed_reg: w.self_managed_reg,

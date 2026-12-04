@@ -9,6 +9,9 @@
 //! turns valid gets a permanent neighbour entry (NET-2). The monitor asks
 //! for MTU 8192 so A-MSDUs fit.
 
+// Not in the libc crate for Android; the Linux value (linux/if_packet.h).
+const PACKET_IGNORE_OUTGOING: nix::libc::c_int = 23;
+
 use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -254,7 +257,7 @@ pub fn packet_socket(index: u32, outgoing: bool) -> io::Result<OwnedFd> {
     let ignore: i32 = (!outgoing).into();
     let size: i32 = 4 << 20;
     for (level, name, value) in [
-        (libc::SOL_PACKET, libc::PACKET_IGNORE_OUTGOING, &ignore),
+        (libc::SOL_PACKET, PACKET_IGNORE_OUTGOING, &ignore),
         (libc::SOL_SOCKET, libc::SO_RCVBUF, &size),
         (libc::SOL_SOCKET, libc::SO_SNDBUF, &size),
     ] {

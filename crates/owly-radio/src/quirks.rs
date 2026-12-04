@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 pub const PACKAGED: &str = include_str!("../drivers.toml");
 
 /// Where a machine's own entries go.
+#[cfg(not(target_os = "android"))]
 pub const OVERRIDES: &str = "/etc/owly/drivers.toml";
+#[cfg(target_os = "android")]
+pub const OVERRIDES: &str = "/data/adb/owly/drivers.toml";
 
 /// The entry for drivers the table doesn't list.
 const FALLBACK: &str = "*";

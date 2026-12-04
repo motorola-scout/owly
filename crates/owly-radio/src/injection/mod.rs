@@ -47,7 +47,12 @@ use tokio::task::JoinHandle;
 /// The interface AWDL's data path runs on.
 pub const AWDL_IFACE: &str = "awdl0";
 /// The monitor interface the backend adds.
+#[cfg(not(target_os = "android"))]
 pub const MONITOR: &str = "owlymon0";
+/// On Android (MediaTek gen4m with the scout AWDL patch) the driver makes
+/// the monitor itself, `awdlmon0`, and the backend only brings it up.
+#[cfg(target_os = "android")]
+pub const MONITOR: &str = "awdlmon0";
 /// Exclusive mode's ad-hoc cell.
 pub const IBSS: &str = "owlyibss0";
 /// Exclusive mode's hidden AP, on cards with no ad-hoc mode.
@@ -96,6 +101,9 @@ pub struct Settings {
     pub tx_rate: Option<owly_awdl::TxRate>,
     /// Unicast as A-MSDUs, where the peer takes them.
     pub tx_amsdu: bool,
+    /// Shared mode: the AWDL address, where the station's MAC can't carry
+    /// AWDL (the scout driver ACKs AWDL on its P2P device's address).
+    pub awdl_mac: Option<crate::radio::MacAddr>,
     pub hostapd: PathBuf,
     pub quirks: Quirks,
     pub run_dir: RunDir,

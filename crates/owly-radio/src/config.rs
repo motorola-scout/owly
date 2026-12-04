@@ -28,7 +28,10 @@ use crate::injection::Settings;
 use crate::quirks::{self, Quirks};
 use crate::rundir::RunDir;
 
+#[cfg(not(target_os = "android"))]
 pub const CONFIG: &str = "/etc/owly/radio.toml";
+#[cfg(target_os = "android")]
+pub const CONFIG: &str = "/data/adb/owly/radio.toml";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +47,7 @@ pub struct Config {
     pub hostapd: Option<PathBuf>,
     #[serde(default)]
     pub tx_amsdu: bool,
+    pub awdl_mac: Option<String>,
 }
 
 impl Config {
@@ -86,7 +90,15 @@ impl Config {
                 "{CONFIG}: channel {c} isn't one of AirDrop's (6, 44, 149)"
             ));
         }
+        let awdl_mac = match &self.awdl_mac {
+            Some(m) => Some(
+                m.parse::<crate::radio::MacAddr>()
+                    .map_err(|_| format!("{CONFIG}: awdl_mac is a MAC address, not {m:?}"))?,
+            ),
+            None => None,
+        };
         Ok(Settings {
+            awdl_mac,
             station: self.station,
             allow_untested: self.allow_untested,
             reconnect_after: self.reconnect_after,

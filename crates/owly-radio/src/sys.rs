@@ -208,11 +208,15 @@ impl Ops for System {
     }
 
     fn link_freq(&self, iface: &str) -> Option<u32> {
-        self.interface(iface)?.freq
+        let i = self.interface(iface)?;
+        if i.freq.is_some() || i.iftype != crate::nl80211::IfType::Station {
+            return i.freq;
+        }
+        Nl80211::open().ok()?.associated_freq(i.index).ok()?
     }
 
     fn gateway_reachable(&self, iface: &str) -> bool {
-        let Some(routes) = self.output("ip", &["-4", "route", "show", "default", "dev", iface])
+        let Some(routes) = self.output("ip", &["-4", "route", "show", "table", "all", "default", "dev", iface])
         else {
             return false;
         };
