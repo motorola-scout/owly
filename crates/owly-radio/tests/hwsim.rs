@@ -211,6 +211,7 @@ fn settings(station: &str, mode: &str, run: &Path) -> Settings {
         tx_rate: None,
         tx_amsdu: false,
         awdl_mac: None,
+        standalone_freq: None,
         hostapd: PathBuf::from("/usr/bin/hostapd"),
         quirks,
         run_dir: RunDir::new(run),

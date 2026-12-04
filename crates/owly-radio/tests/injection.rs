@@ -450,6 +450,7 @@ impl Fx {
             tx_rate: None,
             tx_amsdu: false,
             awdl_mac: None,
+        standalone_freq: None,
             hostapd: self.dir.path().join("hostapd"),
             quirks: Quirks::load(Path::new("/nonexistent")).unwrap(),
             run_dir: self.run(),

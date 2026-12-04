@@ -100,7 +100,14 @@ impl Setup<'_> {
     /// station ACKs the phone's unicast.
     fn shared(&mut self) -> Result<Prepared, Error> {
         let name = self.station.name.clone();
-        let freq = self.connected_freq().ok_or_else(|| {
+        let standalone = self
+            .settings
+            .standalone_freq
+            .filter(|_| self.ops.link_freq(&name).is_none());
+        if let Some(f) = standalone {
+            tracing::info!(station = %name, freq = f, "Wi-Fi isn't connected: AWDL alone");
+        }
+        let freq = standalone.or_else(|| self.connected_freq()).ok_or_else(|| {
             Error::not_now(
                 "Wi-Fi isn't connected (or isn't passing traffic), and AirDrop shares its channel. Connect to Wi-Fi and try again.",
             )

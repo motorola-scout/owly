@@ -48,6 +48,9 @@ pub struct Config {
     #[serde(default)]
     pub tx_amsdu: bool,
     pub awdl_mac: Option<String>,
+    /// Shared mode with Wi-Fi not connected: run AWDL alone on this
+    /// frequency (5745 for channel 149, where Apple devices spend most slots).
+    pub standalone_freq: Option<u32>,
 }
 
 impl Config {
@@ -99,6 +102,7 @@ impl Config {
         };
         Ok(Settings {
             awdl_mac,
+            standalone_freq: self.standalone_freq,
             station: self.station,
             allow_untested: self.allow_untested,
             reconnect_after: self.reconnect_after,

@@ -287,7 +287,7 @@ pub fn capabilities(ops: &dyn Ops, settings: &Settings) -> Capabilities {
         return caps;
     }
     match station.quirk.mode {
-        Mode::Shared => match ops.link_freq(&station.name) {
+        Mode::Shared => match ops.link_freq(&station.name).or(settings.standalone_freq) {
             None => caps.missing.push(missing(
                 "radio",
                 "Wi-Fi isn't connected, and AirDrop shares its channel. Connect to Wi-Fi first.",

@@ -104,6 +104,9 @@ pub struct Settings {
     /// Shared mode: the AWDL address, where the station's MAC can't carry
     /// AWDL (the scout driver ACKs AWDL on its P2P device's address).
     pub awdl_mac: Option<crate::radio::MacAddr>,
+    /// Shared mode: the frequency to run on alone when the station isn't
+    /// connected, instead of refusing.
+    pub standalone_freq: Option<u32>,
     pub hostapd: PathBuf,
     pub quirks: Quirks,
     pub run_dir: RunDir,
