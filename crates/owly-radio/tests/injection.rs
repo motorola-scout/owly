@@ -449,6 +449,8 @@ impl Fx {
             aggregation: None,
             tx_rate: None,
             tx_amsdu: false,
+            tx_air_ahead_us: 0,
+            tx_air_overhead_us: None,
             awdl_mac: None,
         standalone_freq: None,
             hostapd: self.dir.path().join("hostapd"),

@@ -338,6 +338,10 @@ impl Setup<'_> {
             awdl.no_ack = no_ack;
         }
         awdl.amsdu = self.settings.tx_amsdu;
+        awdl.air_ahead_us = self.settings.tx_air_ahead_us;
+        if let Some(o) = self.settings.tx_air_overhead_us {
+            awdl.air_overhead_us = o;
+        }
         awdl.unicast_groups = self.station.quirk.unicast_groups;
         Prepared {
             mode,

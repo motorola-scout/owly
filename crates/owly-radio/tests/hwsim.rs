@@ -210,6 +210,8 @@ fn settings(station: &str, mode: &str, run: &Path) -> Settings {
         aggregation: None,
         tx_rate: None,
         tx_amsdu: false,
+        tx_air_ahead_us: 0,
+        tx_air_overhead_us: None,
         awdl_mac: None,
         standalone_freq: None,
         hostapd: PathBuf::from("/usr/bin/hostapd"),

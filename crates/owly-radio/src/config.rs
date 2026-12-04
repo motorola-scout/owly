@@ -47,6 +47,13 @@ pub struct Config {
     pub hostapd: Option<PathBuf>,
     #[serde(default)]
     pub tx_amsdu: bool,
+    /// Unicast pacing: keep at most this many microseconds of frames in the
+    /// radio, and none that would still be going out after the shared slot
+    /// ends. 0 or absent: off.
+    pub tx_air_ahead_us: Option<u64>,
+    /// Pacing: the airtime a frame costs beyond its bytes (preamble, ACK,
+    /// backoff), in microseconds.
+    pub tx_air_overhead_us: Option<u64>,
     pub awdl_mac: Option<String>,
     /// Shared mode with Wi-Fi not connected: run AWDL alone on this
     /// frequency (5745 for channel 149, where Apple devices spend most slots).
@@ -111,6 +118,8 @@ impl Config {
             aggregation: self.aggregation,
             tx_rate,
             tx_amsdu: self.tx_amsdu,
+            tx_air_ahead_us: self.tx_air_ahead_us.unwrap_or(0),
+            tx_air_overhead_us: self.tx_air_overhead_us,
             hostapd: self.hostapd.unwrap_or_else(crate::injection::hostapd),
             quirks: Quirks::load(Path::new(quirks::OVERRIDES))?,
             run_dir,

@@ -101,6 +101,9 @@ pub struct Settings {
     pub tx_rate: Option<owly_awdl::TxRate>,
     /// Unicast as A-MSDUs, where the peer takes them.
     pub tx_amsdu: bool,
+    /// Unicast pacing (see [`owly_awdl::Config::air_ahead_us`]); 0 is off.
+    pub tx_air_ahead_us: u64,
+    pub tx_air_overhead_us: Option<u64>,
     /// Shared mode: the AWDL address, where the station's MAC can't carry
     /// AWDL (the scout driver ACKs AWDL on its P2P device's address).
     pub awdl_mac: Option<crate::radio::MacAddr>,

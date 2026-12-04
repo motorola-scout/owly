@@ -124,6 +124,13 @@ pub struct Config {
     /// for radios whose firmware never sends group frames from an ad-hoc
     /// cell and resets when its queue stalls (Intel 8265).
     pub unicast_groups: bool,
+    /// Unicast pacing, for a radio that sends what it's given at once and
+    /// can't hold it back for a peer's slot (scout): keep at most this many
+    /// microseconds of frames queued in it, and give it none that would
+    /// still be going out once the shared slot ends. 0 is off.
+    pub air_ahead_us: u64,
+    /// Pacing: a frame's airtime beyond its bytes (preamble, ACK, backoff).
+    pub air_overhead_us: u64,
 }
 
 impl Config {
@@ -142,6 +149,8 @@ impl Config {
             rssi_threshold: Some(-65),
             neighbour_echo: true,
             max_peers: MAX_PEERS,
+            air_ahead_us: 0,
+            air_overhead_us: AIR_OVERHEAD_US,
             unicast_groups: false,
         }
     }
@@ -205,6 +214,8 @@ pub const MAX_PEERS: usize = 512;
 /// later, so the host's queue isn't flooded.
 const BURST: usize = 64;
 const BURST_PAUSE_US: u64 = 500;
+/// Pacing: a frame's airtime beyond its bytes, at about 64 Mbit/s.
+const AIR_OVERHEAD_US: u64 = 300;
 /// The most packets in one A-MSDU.
 const AMSDU_PACKETS: usize = 8;
 /// What a peer that announces no HT capabilities is assumed to take.
@@ -234,6 +245,8 @@ pub struct Node {
     next_echo: Time,
     /// Set when a burst was cut short.
     resume: Option<Time>,
+    /// Pacing: when the radio is done with the unicast it was given.
+    air_free: Time,
     /// The sync master and its channel, while its sequence has no slot on
     /// ours (a shared radio).
     no_overlap: Option<(MacAddr, u8)>,
@@ -260,6 +273,7 @@ impl Node {
             awdl_seq: 0,
             echo_seq: 0,
             resume: None,
+            air_free: now,
             no_overlap: None,
             stats: Stats::default(),
         }
@@ -733,6 +747,47 @@ impl Node {
     /// slot both are on the same channel, clear of the 3 TU guard at its
     /// edges unless the neighbouring slot is shared too.
     fn unicast_wait(&self, peer: &Peer, now: Time) -> u64 {
+        let w = self.slot_wait(peer, now);
+        if w > 0 || self.cfg.air_ahead_us == 0 {
+            return w;
+        }
+        // Pacing: the radio still has this much to send.
+        let queued = self.air_free.since(now);
+        if queued > self.cfg.air_ahead_us {
+            return queued - self.cfg.air_ahead_us;
+        }
+        // A full frame given now would finish by `done`; past the end of
+        // the shared slots it's lost, so wait for the next ones.
+        let done = queued + self.air_us(1500);
+        let left = self.shared_left_us(peer, now);
+        if done + UNICAST_GUARD_US > left {
+            return left.max(1);
+        }
+        0
+    }
+
+    /// Microseconds of air a frame of `len` bytes takes, at about 64 Mbit/s.
+    fn air_us(&self, len: usize) -> u64 {
+        self.cfg.air_overhead_us + len as u64 / 8
+    }
+
+    /// How long both stay on the same channel from `now`: to the end of
+    /// this run of shared slots.
+    fn shared_left_us(&self, peer: &Peer, now: Time) -> u64 {
+        if !self.same_channel(peer, now) {
+            return 0;
+        }
+        let mut left = self.clock.next_slot_us(now);
+        for _ in 0..crate::channel::SLOTS {
+            if !self.same_channel(peer, now.plus(left + 1)) {
+                break;
+            }
+            left += SLOT_US;
+        }
+        left
+    }
+
+    fn slot_wait(&self, peer: &Peer, now: Time) -> u64 {
         let next = self.clock.next_slot_us(now);
         if !self.same_channel(peer, now) {
             return next;
@@ -849,6 +904,9 @@ impl Node {
             };
             self.stats.tx_unicast += batch.len() as u64;
             *sent += 1;
+            if self.cfg.air_ahead_us > 0 {
+                self.air_free = self.air_free.max(now).plus(self.air_us(bytes.len()));
+            }
             out.push(Action::Transmit {
                 at: now,
                 frame: Frame {
