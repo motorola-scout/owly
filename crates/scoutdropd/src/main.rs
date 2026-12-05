@@ -144,11 +144,24 @@ fn peer_allowed(sock: &UnixStream, config: &Config) -> bool {
     if peer.uid() == 0 || peer.uid() == 2000 || config.allowed_uids.contains(&peer.uid()) || config.allowed_gids.contains(&peer.gid()) {
         return admitted(peer.uid(), peer.gid(), &[], config);
     }
-    let status = read(Path::new(&format!("/proc/{}/status", peer.pid())));
-    let uid = status.lines().find_map(|l| l.strip_prefix("Uid:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u32>().ok());
-    if uid != Some(peer.uid()) { return false; }
-    let groups = status.lines().find_map(|l| l.strip_prefix("Groups:")).map(|l| l.split_whitespace().filter_map(|v|v.parse::<u32>().ok()).collect::<Vec<_>>()).unwrap_or_default();
+    // Supplementary groups straight from the socket: /proc is hidepid=invisible on
+    // Android, so another uid's /proc/<pid>/status is not visible to this daemon.
+    let Some(groups) = peer_groups(sock) else { return false };
     admitted(peer.uid(), peer.gid(), &groups, config)
+}
+fn peer_groups(sock: &UnixStream) -> Option<Vec<u32>> {
+    use std::os::fd::AsRawFd; use nix::libc;
+    const SO_PEERGROUPS: libc::c_int = 59; // Linux 4.13+, not exported by libc for Android
+    let mut buf = vec![0 as libc::gid_t; 64];
+    loop {
+        let mut len = (buf.len() * std::mem::size_of::<libc::gid_t>()) as libc::socklen_t;
+        // SAFETY: buf is a valid writable gid_t array of `len` bytes.
+        let rc = unsafe { libc::getsockopt(sock.as_raw_fd(), libc::SOL_SOCKET, SO_PEERGROUPS, buf.as_mut_ptr().cast(), &mut len) };
+        let n = len as usize / std::mem::size_of::<libc::gid_t>();
+        if rc == 0 { buf.truncate(n); return Some(buf); }
+        if std::io::Error::last_os_error().raw_os_error() == Some(libc::ERANGE) && n > buf.len() { buf.resize(n, 0); continue; }
+        return None;
+    }
 }
 struct ClientGuard { shared: Shared, id: u64 }
 impl Drop for ClientGuard { fn drop(&mut self) { let mut s = self.shared.lock().unwrap(); s.clients -= 1; if s.leases.remove(&self.id) && s.leases.is_empty() { s.idle_since = Instant::now(); } } }
@@ -208,7 +221,10 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     fs::create_dir_all(Path::new(&config.state_dir).join("in"))?;
     use std::os::unix::fs::PermissionsExt; fs::set_permissions(&config.state_dir, fs::Permissions::from_mode(0o700))?;
     let listener = if let Ok(fd) = std::env::var("ANDROID_SOCKET_scoutdrop") { let fd: i32 = fd.parse()?; // SAFETY: Android init transfers ownership of this listening socket to the service.
-        unsafe { UnixListener::from_raw_fd(fd) }
+        let l = unsafe { UnixListener::from_raw_fd(fd) };
+        // init binds the socket but leaves listen() to the service.
+        nix::sys::socket::listen(&l, nix::sys::socket::Backlog::new(8).map_err(std::io::Error::other)?)?;
+        l
     } else { let path = Path::new(&config.socket); if let Ok(meta) = fs::symlink_metadata(path) {
         use std::os::unix::fs::FileTypeExt;
         if !meta.file_type().is_socket() { return Err("socket path exists and is not a socket".into()); }
@@ -225,7 +241,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         thread::sleep(Duration::from_secs(5));
     });
     let watcher = shared.clone(); thread::spawn(move || loop { thread::sleep(Duration::from_secs(5)); let mut s = watcher.lock().unwrap(); if s.selection.is_some() && s.leases.is_empty() && s.idle_since.elapsed() >= Duration::from_secs(s.config.idle_timeout_s) { stop(&mut s); } else if s.selection.is_some() { let _ = RadioCtl { config:&s.config }.routes(); } });
-    for stream in listener.incoming() { match stream { Ok(sock) => { let mut s = shared.lock().unwrap(); if s.clients >= s.config.max_clients || !peer_allowed(&sock, &s.config) { continue; } s.clients += 1; drop(s); let shared = shared.clone(); let id = NEXT_ID.fetch_add(1, Ordering::Relaxed); thread::spawn(move ||handle(sock,shared,id)); }, Err(e)=>eprintln!("accept: {e}") } }
+    for stream in listener.incoming() { match stream { Ok(sock) => { let mut s = shared.lock().unwrap(); if s.clients >= s.config.max_clients || !peer_allowed(&sock, &s.config) { continue; } s.clients += 1; drop(s); let shared = shared.clone(); let id = NEXT_ID.fetch_add(1, Ordering::Relaxed); thread::spawn(move ||handle(sock,shared,id)); }, Err(e)=>{ eprintln!("accept: {e}"); thread::sleep(Duration::from_millis(200)); } } }
     stop(&mut shared.lock().unwrap()); Ok(())
 }
 
