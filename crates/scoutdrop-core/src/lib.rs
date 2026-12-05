@@ -44,7 +44,7 @@ pub struct Paths {
     pub unknown: BTreeMap<String, toml::Value>,
 }
 impl Default for Paths {
-    fn default() -> Self { Self { iw: "/vendor/bin/scoutdrop/iw".into(), awdl_probe: "/vendor/bin/scoutdrop/awdl_probe".into(), ip: "/system/bin/ip".into(), unknown: BTreeMap::new() } }
+    fn default() -> Self { Self { iw: "/system_ext/bin/scoutdrop-tools/iw".into(), awdl_probe: "/system_ext/bin/scoutdrop-tools/awdl_probe".into(), ip: "/system/bin/ip".into(), unknown: BTreeMap::new() } }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,7 +66,7 @@ pub struct Config {
     pub extra: BTreeMap<String, toml::Value>,
 }
 impl Default for Config {
-    fn default() -> Self { Self { mode: Mode::Auto, standalone_freq: 5745, awdl_mac: "2a:11:22:33:44:55".into(), socket: "/dev/socket/scoutdrop".into(), state_dir: "/data/vendor/scoutdrop".into(), paths: Paths::default(), idle_timeout_s: 600, allow_shell: false, allowed_uids: vec![], allowed_gids: vec![5002], max_clients: 32, quirks_path: "/vendor/etc/scoutdrop/drivers.toml".into(), extra: BTreeMap::new() } }
+    fn default() -> Self { Self { mode: Mode::Auto, standalone_freq: 5745, awdl_mac: "2a:11:22:33:44:55".into(), socket: "/dev/socket/scoutdrop".into(), state_dir: "/data/misc/scoutdrop".into(), paths: Paths::default(), idle_timeout_s: 600, allow_shell: false, allowed_uids: vec![], allowed_gids: vec![5002], max_clients: 32, quirks_path: "/system_ext/etc/scoutdrop/drivers.toml".into(), extra: BTreeMap::new() } }
 }
 
 /// Recursively overlay TOML tables; scalar and array values replace the default.

@@ -13,8 +13,8 @@ fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default
 fn safe_id(s: &str) -> bool { !s.is_empty() && s.len() < 100 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') }
 fn file_name(s: &str) -> String { Path::new(s).file_name().and_then(|x| x.to_str()).filter(|x| !x.is_empty() && *x != "." && *x != "..").unwrap_or("file").to_string() }
 fn reply(sock: &UnixStream, id: &Value, result: Result<Value, String>) { let mut v = match result { Ok(mut v) => { v["ok"] = json!(true); v }, Err(e) => json!({"ok":false,"error":e}) }; if !id.is_null() { v["id"] = id.clone(); } let _ = ipc::write_line(sock, &v.to_string(), &[]); }
-fn owly(config: &Config) -> String { config.paths.unknown.get("owly").and_then(|v| v.as_str()).unwrap_or("/vendor/bin/scoutdrop/owly").into() }
-fn owlyd(config: &Config) -> String { config.paths.unknown.get("owlyd").and_then(|v| v.as_str()).unwrap_or("/vendor/bin/scoutdrop/owlyd").into() }
+fn owly(config: &Config) -> String { config.paths.unknown.get("owly").and_then(|v| v.as_str()).unwrap_or("/system_ext/bin/scoutdrop-tools/owly").into() }
+fn owlyd(config: &Config) -> String { config.paths.unknown.get("owlyd").and_then(|v| v.as_str()).unwrap_or("/system_ext/bin/scoutdrop-tools/owlyd").into() }
 fn peer(config: &Config) -> String { format!("{}/owly.sock", config.state_dir) }
 fn terminate(child: &mut Option<Child>) { if let Some(mut child) = child.take() { let _ = child.kill(); let _ = child.wait(); } }
 fn stop(s: &mut State) {
@@ -202,8 +202,8 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut signals = nix::sys::signal::SigSet::empty(); signals.add(nix::sys::signal::Signal::SIGTERM); signals.add(nix::sys::signal::Signal::SIGINT);
     signals.thread_block()?;
     let args: Vec<String> = std::env::args().collect();
-    let defaults_path = args.windows(2).find(|a|a[0]=="--config").map(|a|a[1].as_str()).unwrap_or("/vendor/etc/scoutdrop/radio.toml");
-    let override_path = PathBuf::from(args.windows(2).find(|a|a[0]=="--override").map(|a|a[1].as_str()).unwrap_or("/data/vendor/scoutdrop/radio.toml"));
+    let defaults_path = args.windows(2).find(|a|a[0]=="--config").map(|a|a[1].as_str()).unwrap_or("/system_ext/etc/scoutdrop/radio.toml");
+    let override_path = PathBuf::from(args.windows(2).find(|a|a[0]=="--override").map(|a|a[1].as_str()).unwrap_or("/data/misc/scoutdrop/override.toml"));
     let defaults = read(Path::new(defaults_path)); let runtime = read(&override_path); let config = parse_config(&defaults,&runtime).map_err(std::io::Error::other)?;
     fs::create_dir_all(Path::new(&config.state_dir).join("in"))?;
     use std::os::unix::fs::PermissionsExt; fs::set_permissions(&config.state_dir, fs::Permissions::from_mode(0o700))?;
