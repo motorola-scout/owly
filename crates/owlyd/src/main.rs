@@ -3,7 +3,7 @@
 //! [`owlyd::api`]).
 //!
 //! ```text
-//! owlyd [--bus ADDRESS] [--run-dir DIR] [--fake ROOT]
+//! owlyd [--bus ADDRESS | --socket PATH] [--run-dir DIR] [--fake ROOT]
 //! ```
 //!
 //! It runs as a systemd service with `CAP_NET_ADMIN` and `CAP_NET_RAW`
@@ -24,7 +24,7 @@ use owly_radio::injection::Injection;
 use owly_radio::rundir::{RUN_DIR, RunDir};
 use owlyd::service::{self, Options};
 
-const USAGE: &str = "usage: owlyd [--bus ADDRESS] [--run-dir DIR] [--fake ROOT]";
+const USAGE: &str = "usage: owlyd [--bus ADDRESS | --socket PATH] [--run-dir DIR] [--fake ROOT]";
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -35,12 +35,14 @@ fn main() -> ExitCode {
         .with_ansi(false)
         .init();
     let mut bus = None;
+    let mut socket = None;
     let mut run_dir = None;
     let mut fake = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let value = match a.as_str() {
             "--bus" => &mut bus,
+            "--socket" => &mut socket,
             "--run-dir" => &mut run_dir,
             "--fake" => &mut fake,
             "-h" | "--help" => {
@@ -61,6 +63,10 @@ fn main() -> ExitCode {
         }
     }
 
+    if cfg!(target_os = "android") && bus.is_none() && socket.is_none() {
+        socket = Some("/dev/socket/scoutdrop-owly".to_string());
+    }
+    if bus.is_some() && socket.is_some() { eprintln!("--bus and --socket are mutually exclusive"); return ExitCode::from(2); }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -69,12 +75,7 @@ fn main() -> ExitCode {
     let served = match fake {
         Some(root) => {
             let options = Options { bus, polkit: false };
-            rt.block_on(service::serve(
-                Fake::new(root),
-                fake::probe,
-                options,
-                shutdown(),
-            ))
+            if let Some(path) = socket { rt.block_on(service::serve_p2p(Fake::new(root), fake::probe, path, shutdown())) } else { rt.block_on(service::serve(Fake::new(root), fake::probe, options, shutdown())) }
         }
         None => {
             let run = RunDir::new(run_dir.unwrap_or_else(|| RUN_DIR.into()));
@@ -89,7 +90,7 @@ fn main() -> ExitCode {
             // each time the radio comes up: edits to it need no restart.
             let probe = move || owly_radio::probe::from_config(run.clone());
             let options = Options { bus, polkit: true };
-            rt.block_on(service::serve(backend, probe, options, shutdown()))
+            if let Some(path) = socket { rt.block_on(service::serve_p2p(backend, probe, path, shutdown())) } else { rt.block_on(service::serve(backend, probe, options, shutdown())) }
         }
     };
     match served {

@@ -64,6 +64,10 @@ pub trait Radio {
 
 /// A connection to the bus owlyd is on: the system bus, or `address`.
 pub async fn connect(address: Option<&str>) -> zbus::Result<zbus::Connection> {
+    if let Some(path) = address.and_then(|a| a.strip_prefix("p2p:")) {
+        let stream = tokio::net::UnixStream::connect(path).await?;
+        return zbus::connection::Builder::unix_stream(stream).p2p().build().await;
+    }
     let builder = match address {
         Some(a) => zbus::connection::Builder::address(a)?,
         None => zbus::connection::Builder::system()?,

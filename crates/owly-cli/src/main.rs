@@ -33,6 +33,9 @@ struct Cli {
     /// The bus owlyd is on, when it isn't the system bus.
     #[arg(long, global = true, hide = true)]
     bus: Option<String>,
+    /// Connect directly to owlyd over a Unix socket.
+    #[arg(long, global = true, conflicts_with = "bus")]
+    socket: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -85,7 +88,9 @@ fn main() -> ExitCode {
         .init();
     let cli = Cli::parse();
     let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
-    let bus = cli.bus.as_deref();
+    let peer_address = cli.socket.as_ref().map(|p| format!("p2p:{p}"))
+        .or_else(|| (cfg!(target_os = "android") && cli.bus.is_none()).then(|| "p2p:/dev/socket/scoutdrop-owly".to_string()));
+    let bus = peer_address.as_deref().or(cli.bus.as_deref());
     let result = rt.block_on(async {
         match cli.command {
             Command::Doctor { json } | Command::Radio(Radio::Probe { json }) => {

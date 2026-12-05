@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
 use zbus::message::Header;
 use zbus::names::{BusName, OwnedUniqueName};
-use zbus::object_server::{InterfaceRef, SignalEmitter};
+use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::api::{self, ACQUIRE, LinkInfo, NAME, PATH};
@@ -81,6 +81,7 @@ enum Cmd {
         lease: u64,
         reply: Reply<()>,
     },
+    Gone(OwnedUniqueName),
     Shutdown,
 }
 
@@ -90,6 +91,7 @@ struct Radio {
     shared: Arc<Mutex<Shared>>,
     prober: Prober,
     polkit: bool,
+    peer_owner: Option<OwnedUniqueName>,
 }
 
 #[zbus::interface(name = "io.github.t4t5.Owly.Radio1")]
@@ -108,7 +110,7 @@ impl Radio {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> Result<(u64, HashMap<String, OwnedValue>), ApiError> {
-        let owner = sender(&header)?;
+        let owner = self.peer_owner.clone().map(Ok).unwrap_or_else(|| sender(&header))?;
         if self.polkit && !authorized(conn, &owner).await? {
             return Err(ApiError::NotAuthorized(
                 "Not allowed to turn on AirDrop's radio from this session: polkit allows it from a local session, and asks others, such as over SSH, for an administrator's password (action io.github.t4t5.Owly.acquire).".into(),
@@ -123,7 +125,7 @@ impl Radio {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> Result<(u64, HashMap<String, OwnedValue>), ApiError> {
-        let owner = sender(&header)?;
+        let owner = self.peer_owner.clone().map(Ok).unwrap_or_else(|| sender(&header))?;
         if !self.root(conn, &owner).await? {
             return Err(ApiError::NotAuthorized(
                 "Only root may hold AirDrop's radio past its own exit.".into(),
@@ -138,7 +140,7 @@ impl Radio {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> Result<(), ApiError> {
-        let owner = sender(&header)?;
+        let owner = self.peer_owner.clone().map(Ok).unwrap_or_else(|| sender(&header))?;
         let root = self.root(conn, &owner).await?;
         let (reply, rx) = oneshot::channel();
         self.send(Cmd::Release {
@@ -309,6 +311,7 @@ struct Live {
     /// The owner leaving the bus; None for a detached lease, which root
     /// releases from any connection.
     owner_gone: Option<NameOwnerChangedStream>,
+    detached: bool,
     link: Link,
     expires: Option<Instant>,
 }
@@ -316,8 +319,8 @@ struct Live {
 /// The task that owns the backend.
 struct Task<B> {
     backend: B,
-    conn: zbus::Connection,
-    iface: InterfaceRef<Radio>,
+    conn: Option<zbus::Connection>,
+    connections: Arc<Mutex<Vec<zbus::Connection>>>,
     shared: Arc<Mutex<Shared>>,
     next: u64,
     live: Option<Live>,
@@ -335,9 +338,29 @@ enum Event {
 /// answering `Probe()`, until `shutdown` completes, when it takes the radio
 /// down.
 pub async fn serve<B: Backend>(
+    backend: B,
+    probe: impl Fn() -> Capabilities + Send + Sync + 'static,
+    opts: Options,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
+    serve_inner(backend, probe, opts, None, shutdown).await
+}
+
+/// Serve the same radio API directly on a Unix socket. Socket permissions are the authorization boundary.
+pub async fn serve_p2p<B: Backend>(
+    backend: B,
+    probe: impl Fn() -> Capabilities + Send + Sync + 'static,
+    path: impl Into<std::path::PathBuf>,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
+    serve_inner(backend, probe, Options { bus: None, polkit: false }, Some(path.into()), shutdown).await
+}
+
+async fn serve_inner<B: Backend>(
     mut backend: B,
     probe: impl Fn() -> Capabilities + Send + Sync + 'static,
     opts: Options,
+    socket: Option<std::path::PathBuf>,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
     // Before any lease: a crash of owlyd itself mustn't leave Wi-Fi down.
@@ -352,29 +375,58 @@ pub async fn serve<B: Backend>(
         last_end: (0, String::new()),
     }));
     let (tx, mut rx) = mpsc::channel(16);
-    let radio = Radio {
-        tx: tx.clone(),
-        shared: shared.clone(),
-        prober: Arc::new(probe),
-        polkit: opts.polkit,
+    let prober: Prober = Arc::new(probe);
+    let connections = Arc::new(Mutex::new(Vec::new()));
+    let mut listener_task = None;
+    let mut socket_cleanup = None;
+    let conn = if let Some(path) = socket {
+        let listener = tokio::net::UnixListener::bind(&path)
+            .map_err(|e| format!("binding {}: {e}", path.display()))?;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660))
+            .map_err(|e| format!("setting socket permissions: {e}"))?;
+        let inode = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?.ino();
+        socket_cleanup = Some((path, inode));
+        let accept_tx = tx.clone();
+        let accept_shared = shared.clone();
+        let accept_connections = connections.clone();
+        listener_task = Some(tokio::spawn(async move {
+            let guid = zbus::Guid::generate();
+            let mut next = 0u64;
+            while let Ok((stream, _)) = listener.accept().await {
+                next += 1;
+                let owner: OwnedUniqueName = format!(":1.{next}").try_into().expect("unique name");
+                let radio = Radio { tx: accept_tx.clone(), shared: accept_shared.clone(),
+                    prober: prober.clone(), polkit: false, peer_owner: Some(owner.clone()) };
+                let tx = accept_tx.clone();
+                let connections = accept_connections.clone();
+                let guid = guid.clone();
+                tokio::spawn(async move {
+                    let result = async {
+                        zbus::connection::Builder::unix_stream(stream).server(guid)?.p2p()
+                            .serve_at(PATH, radio)?.build().await
+                    }.await;
+                    match result {
+                        Ok(conn) => {
+                            connections.lock().unwrap().push(conn.clone());
+                            conn.closed().await;
+                            connections.lock().unwrap().retain(|c| !c.is_closed());
+                            let _ = tx.send(Cmd::Gone(owner)).await;
+                        }
+                        Err(e) => tracing::warn!("peer handshake: {e}"),
+                    }
+                });
+            }
+        }));
+        None
+    } else {
+        let radio = Radio { tx: tx.clone(), shared: shared.clone(), prober, polkit: opts.polkit, peer_owner: None };
+        let conn = api::connect(opts.bus.as_deref()).await.map_err(|e| format!("connecting to the bus: {e}"))?;
+        conn.object_server().at(PATH, radio).await.map_err(|e| e.to_string())?;
+        conn.request_name(NAME).await.map_err(|e| format!("taking {NAME} on the bus: {e}"))?;
+        connections.lock().unwrap().push(conn.clone());
+        Some(conn)
     };
-    let conn = api::connect(opts.bus.as_deref())
-        .await
-        .map_err(|e| format!("connecting to the bus: {e}"))?;
-    conn.object_server()
-        .at(PATH, radio)
-        .await
-        .map_err(|e| e.to_string())?;
-    conn.request_name(NAME)
-        .await
-        .map_err(|e| format!("taking {NAME} on the bus: {e}"))?;
-    let iface = conn
-        .object_server()
-        .interface::<_, Radio>(PATH)
-        .await
-        .map_err(|e| e.to_string())?;
-    tracing::info!("serving {NAME}");
-
     tokio::spawn(async move {
         shutdown.await;
         let _ = tx.send(Cmd::Shutdown).await;
@@ -383,7 +435,7 @@ pub async fn serve<B: Backend>(
     let mut task = Task {
         backend,
         conn,
-        iface,
+        connections,
         shared,
         next: 0,
         live: None,
@@ -421,6 +473,15 @@ pub async fn serve<B: Backend>(
         match event {
             Event::Cmd(None) | Event::Cmd(Some(Cmd::Shutdown)) => {
                 task.end("stopped").await;
+                if let Some(listener) = listener_task.take() { listener.abort(); }
+                let clients = std::mem::take(&mut *task.connections.lock().unwrap());
+                for client in clients { let _ = client.close().await; }
+                if let Some((path, inode)) = socket_cleanup.take() {
+                    use std::os::unix::fs::MetadataExt;
+                    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.ino() == inode) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
                 tracing::info!("stopped");
                 return Ok(());
             }
@@ -468,6 +529,9 @@ impl<B: Backend> Task<B> {
                 };
                 let _ = reply.send(r);
             }
+            Cmd::Gone(owner) => {
+                if self.live.as_ref().is_some_and(|l| l.owner == owner && !l.detached) { self.end("owner-gone").await; }
+            }
             Cmd::Shutdown => unreachable!("handled by the loop"),
         }
     }
@@ -476,7 +540,7 @@ impl<B: Backend> Task<B> {
     /// `owner` root.
     fn check(&self, owner: &OwnedUniqueName, root: bool, lease: u64) -> Result<(), ApiError> {
         match &self.live {
-            Some(l) if l.id == lease && (&l.owner == owner || l.owner_gone.is_none() && root) => {
+            Some(l) if l.id == lease && (&l.owner == owner || l.detached && root) => {
                 Ok(())
             }
             _ => Err(ApiError::StaleLease(format!(
@@ -499,15 +563,10 @@ impl<B: Backend> Task<B> {
         }
         // Watched from before the radio comes up, so an owner that leaves
         // meanwhile isn't missed.
-        let dbus = DBusProxy::new(&self.conn).await?;
-        let owner_gone = if detached {
-            None
-        } else {
-            Some(
-                dbus.receive_name_owner_changed_with_args(&[(0, owner.as_str())])
-                    .await?,
-            )
-        };
+        let dbus = match &self.conn { Some(conn) => Some(DBusProxy::new(conn).await?), None => None };
+        let owner_gone = if detached { None } else if let Some(dbus) = &dbus {
+            Some(dbus.receive_name_owner_changed_with_args(&[(0, owner.as_str())]).await?)
+        } else { None };
         self.next += 1;
         let id = self.next;
         self.set_state("starting", 0, id, "acquire").await;
@@ -533,15 +592,11 @@ impl<B: Backend> Task<B> {
             id,
             owner: owner.clone(),
             owner_gone,
+            detached,
             link,
             expires: (duration > 0).then(|| Instant::now() + Duration::from_secs(duration.into())),
         });
-        if !detached
-            && !dbus
-                .name_has_owner(BusName::from(owner.as_ref()))
-                .await
-                .unwrap_or(false)
-        {
+        if !detached && match dbus { Some(dbus) => !dbus.name_has_owner(BusName::from(owner.as_ref())).await.unwrap_or(false), None => false } {
             self.end("owner-gone").await;
             return Err(ApiError::NoRadio("The caller left.".into()));
         }
@@ -565,20 +620,10 @@ impl<B: Backend> Task<B> {
             tracing::error!("taking the radio down: {e}");
         }
         self.shared.lock().unwrap().peers.clear();
-        let _ = self
-            .iface
-            .get()
-            .await
-            .peers_changed(self.iface.signal_emitter())
-            .await;
+        self.notify("peers", 0, "", "").await;
         self.set_link(None).await;
         self.shared.lock().unwrap().last_end = (id, reason.to_string());
-        let _ = self
-            .iface
-            .get()
-            .await
-            .last_end_changed(self.iface.signal_emitter())
-            .await;
+        self.notify("last_end", 0, "", "").await;
         self.set_state("idle", 0, id, reason).await;
     }
 
@@ -592,36 +637,39 @@ impl<B: Backend> Task<B> {
             s.lease = lease;
             changed
         };
-        let emitter = self.iface.signal_emitter();
-        let iface = self.iface.get().await;
-        let _ = iface.state_changed(emitter).await;
-        if changed_lease {
-            let _ = iface.lease_changed(emitter).await;
-        }
-        let _ = Radio::radio_state(emitter, about, state, reason).await;
+        self.notify("state", about, state, reason).await;
+        if changed_lease { self.notify("lease", 0, "", "").await; }
     }
 
     /// Sets the `Link` property: the up link, for clients other than the
     /// lease's owner, such as `owly send` beside `owly radio up`.
     async fn set_link(&self, link: Option<LinkInfo>) {
         self.shared.lock().unwrap().link = link;
-        let _ = self
-            .iface
-            .get()
-            .await
-            .link_changed(self.iface.signal_emitter())
-            .await;
+        self.notify("link", 0, "", "").await;
     }
 
     async fn peers(&mut self) {
         let Some(live) = &mut self.live else { return };
         let now = live.link.peers.borrow_and_update().clone();
         self.shared.lock().unwrap().peers = now;
-        let _ = self
-            .iface
-            .get()
-            .await
-            .peers_changed(self.iface.signal_emitter())
-            .await;
+        self.notify("peers", 0, "", "").await;
     }
+    async fn notify(&self, kind: &str, lease: u64, state: &str, reason: &str) {
+        let connections = self.connections.lock().unwrap().clone();
+        for conn in connections {
+            if let Ok(iface) = conn.object_server().interface::<_, Radio>(PATH).await {
+                let emitter = iface.signal_emitter();
+                let obj = iface.get().await;
+                match kind {
+                    "state" => { let _ = obj.state_changed(emitter).await; let _ = Radio::radio_state(emitter, lease, state, reason).await; }
+                    "lease" => { let _ = obj.lease_changed(emitter).await; }
+                    "link" => { let _ = obj.link_changed(emitter).await; }
+                    "peers" => { let _ = obj.peers_changed(emitter).await; }
+                    "last_end" => { let _ = obj.last_end_changed(emitter).await; }
+                    _ => {}
+                }
+            }
+        }
+    }
+
 }
