@@ -1,0 +1,18 @@
+[package]
+name = "scoutdropd"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+scoutdrop-core = { path = "../scoutdrop-core" }
+serde_json = "1"
+toml = "0.9"
+libc = "0.2"
+nix = { version = "0.31", features = ["socket", "uio", "fs", "signal", "process"] }
+[[bin]]
+name = "scoutdrop"
+path = "src/bin/scoutdrop.rs"
+
+[dev-dependencies]
+tempfile = "3"

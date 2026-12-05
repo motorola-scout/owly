@@ -110,8 +110,8 @@ pub enum Command {
     Stop,
     Status,
     Browse { seconds: Option<u64> },
-    Send { to: String, files: Vec<String> },
-    Sendurl { to: String, url: String },
+    Send { target: String, files: Vec<FileInfo> },
+    Sendurl { target: String, url: String },
     Receive { name: Option<String> },
     Accept,
     Decline,
@@ -119,9 +119,14 @@ pub enum Command {
     Get { key: String },
     Set { key: String, value: serde_json::Value, #[serde(default)] persist: bool },
     Reload,
+    Fetch { transfer: String, index: usize },
+    Ack { transfer: String },
     Stats,
     Log { level: String },
 }
+
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct FileInfo { pub name: String, pub size: u64, pub mime: String }
 
 pub fn parse_command(line: &str) -> Result<Command, serde_json::Error> {
     serde_json::from_str(line)

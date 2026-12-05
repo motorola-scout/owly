@@ -1033,6 +1033,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "scoutdropd"
+version = "0.5.0"
+dependencies = [
+ "libc",
+ "nix",
+ "scoutdrop-core",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "sec1"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

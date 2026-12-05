@@ -335,7 +335,7 @@ impl Injection {
 /// The settings `/etc/owly/radio.toml` gives, with the run directory at
 /// `run`.
 fn load(run: RunDir) -> Result<Settings, String> {
-    Config::load(Path::new(CONFIG))?.settings(run)
+    Config::load(&std::env::var_os("SCOUTDROP_OWLY_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|| Path::new(CONFIG).to_path_buf()))?.settings(run)
 }
 
 impl Backend for Injection {
