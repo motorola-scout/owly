@@ -54,6 +54,9 @@ fn start(s: &mut State) -> Result<Value, String> {
 }
 struct Cleanup(PathBuf);
 impl Drop for Cleanup { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+/// A receive session's inbox: removed when the session ends if nothing is left to fetch.
+struct RemoveIfEmpty(PathBuf);
+impl Drop for RemoveIfEmpty { fn drop(&mut self) { let _ = fs::remove_dir(&self.0); } }
 fn paths(s: &State, transfer: &str) -> Result<PathBuf, String> { if !safe_id(transfer) { return Err("invalid transfer id".into()); } Ok(Path::new(&s.config.state_dir).join("in").join(transfer)) }
 fn stream(sock: UnixStream, shared: Shared, request: Value, fds: Vec<OwnedFd>) -> Result<(), String> {
     let command = request["cmd"].as_str().unwrap_or("");
@@ -65,11 +68,15 @@ fn stream(sock: UnixStream, shared: Shared, request: Value, fds: Vec<OwnedFd>) -
     // Owly keeps its receiver identity under $XDG_STATE_HOME/owly; HOME is "/"
     // (read-only) for root and unset for init services, so pin it to private state.
     child_cmd.env("XDG_STATE_HOME", Path::new(&config.state_dir).join("xdg"));
+    // Owly spools outgoing archives with tempfile::tempfile(). init's TMPDIR doesn't survive:
+    // bionic drops it from AT_SECURE processes (this service gains capabilities), and the
+    // Android fallback /data/local/tmp is not ours. Pin it to the state directory.
+    child_cmd.env("TMPDIR", &config.state_dir);
     child_cmd.env("SCOUTDROP_OWLY_CONFIG", Path::new(&config.state_dir).join("owly-radio.toml")).env("RUST_LOG", log_level); child_cmd.args(["--socket", &peer(&config)]);
-    let mut cleanup = None; let mut total = 0u64; let mut mimes = HashMap::new();
+    let mut cleanup = None; let mut inbox = None; let mut total = 0u64; let mut mimes = HashMap::new();
     match command {
         "browse" => { child_cmd.args(["browse", "--json", "--no-ble", "--seconds", &request["seconds"].as_u64().unwrap_or(15).to_string()]); }
-        "receive" => { let dir = Path::new(&config.state_dir).join("in").join(&transfer); fs::create_dir_all(&dir).map_err(|e| e.to_string())?; child_cmd.args(["receive", "--json", "--name", request["name"].as_str().unwrap_or("Scout"), "--dir", dir.to_str().ok_or("bad state path")?]); }
+        "receive" => { let dir = Path::new(&config.state_dir).join("in").join(&transfer); fs::create_dir_all(&dir).map_err(|e| e.to_string())?; inbox = Some(RemoveIfEmpty(dir.clone())); child_cmd.args(["receive", "--json", "--name", request["name"].as_str().unwrap_or("Scout"), "--dir", dir.to_str().ok_or("bad state path")?]); }
         "send" | "sendurl" => {
             let target = request["target"].as_str().ok_or("missing target")?;
             child_cmd.args(["send", "--json", "--no-ble", if target.len() == 17 && target.matches(':').count() == 5 { "--mac" } else { "--to" }, target]);
@@ -232,6 +239,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     } UnixListener::bind(path)? };
     if let Ok(entries) = fs::read_dir(Path::new(&config.state_dir).join("in")) { for e in entries.flatten() { if !e.path().join(".manifest.json").is_file() || e.metadata().and_then(|m|m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d > Duration::from_secs(86400)) { let _ = fs::remove_dir_all(e.path()); } } }
     let _ = fs::remove_dir_all(Path::new(&config.state_dir).join("out"));
+    RadioCtl { config: &config }.recover();
     let _ = fs::remove_file(peer(&config));
     let shared = Arc::new(Mutex::new(State { config, defaults, runtime, override_path, selection: None, daemon:None, radio:None, active:HashMap::new(), transfers:0, log_level:"warn".into(), leases:HashSet::new(), idle_since:Instant::now(), clients:0 }));
     let shutdown = shared.clone(); thread::spawn(move || { if signals.wait().is_ok() { stop(&mut shutdown.lock().unwrap()); std::process::exit(0); } });

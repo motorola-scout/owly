@@ -52,6 +52,14 @@ impl RadioCtl<'_> {
         if !has("998:", "iif awdl0") { self.ip(&["-6", "rule", "add", "iif", "awdl0", "lookup", "97", "prio", "998"])?; }
         Ok(())
     }
+    /// Undo a radio left up by a previous daemon that died or was restarted without stopping
+    /// it: p2p0 still a GO and AWDL hooks still on, which makes every later start fail.
+    pub fn recover(&self) {
+        let go = self.iw(&["dev", "p2p0", "info"]).map(|i| i.lines().any(|l| matches!(l.trim(), "type AP" | "type P2P-GO"))).unwrap_or(false);
+        if !go && !std::path::Path::new("/sys/class/net/awdlmon0").exists() { return; }
+        let mode = if go { Mode::Go } else { Mode::Shared };
+        self.stop(Some(&Selection { mode, frequency: 0, flags: 0 }));
+    }
     pub fn stop(&self, s: Option<&Selection>) {
         if let Some(s) = s {
             // freq 0 with a zero flags byte is the driver's explicit "off": it
