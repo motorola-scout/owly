@@ -45,15 +45,19 @@ impl RadioCtl<'_> {
         self.ip(&["-6", "route", "replace", "fe80::/64", "dev", "awdl0", "table", "97"])?;
         // Check first: repeatedly adding rules creates duplicates.
         let rules = self.ip(&["-6", "rule", "show"])?;
-        if !rules.lines().any(|l| l.contains("999:") && l.contains("oif awdl0") && l.contains("lookup 97")) { self.ip(&["-6", "rule", "add", "oif", "awdl0", "lookup", "97", "prio", "999"])?; }
-        if !rules.lines().any(|l| l.contains("998:") && l.contains("iif awdl0") && l.contains("lookup 97")) { self.ip(&["-6", "rule", "add", "iif", "awdl0", "lookup", "97", "prio", "998"])?; }
+        // Android's rt_tables names table 97 "local_network", so `ip rule show`
+        // prints the name, not the number.
+        let has = |prio: &str, dir: &str| rules.lines().any(|l| l.starts_with(prio) && l.contains(dir) && (l.contains("lookup 97") || l.contains("lookup local_network")));
+        if !has("999:", "oif awdl0") { self.ip(&["-6", "rule", "add", "oif", "awdl0", "lookup", "97", "prio", "999"])?; }
+        if !has("998:", "iif awdl0") { self.ip(&["-6", "rule", "add", "iif", "awdl0", "lookup", "97", "prio", "998"])?; }
         Ok(())
     }
     pub fn stop(&self, s: Option<&Selection>) {
         if let Some(s) = s {
-            let _ = self.ctl(if s.mode == Mode::Go { "p2p0" } else { "wlan0" }, s.frequency, 0);
+            // freq 0 with a zero flags byte is the driver's explicit "off": it
+            // clears the AWDL hooks and removes awdlmon0.
+            let _ = self.ctl(if s.mode == Mode::Go { "p2p0" } else { "wlan0" }, 0, 0);
             if s.mode == Mode::Go {
-                let _ = self.ctl("wlan0", s.frequency, 0);
                 let _ = self.iw(&["dev", "p2p0", "ap", "stop"]);
                 let _ = self.ip(&["link", "set", "p2p0", "down"]);
                 let _ = self.iw(&["dev", "p2p0", "set", "type", "__p2pcl"]);
@@ -68,7 +72,7 @@ impl RadioCtl<'_> {
 impl RadioProbe for RadioCtl<'_> {
     fn associated_frequency(&self) -> Result<Option<u32>, String> {
         let link = self.iw(&["dev", "wlan0", "link"])?;
-        Ok(link.lines().find_map(|l| l.trim().strip_prefix("freq:").and_then(|n| n.trim().parse().ok())))
+        Ok(scoutdrop_core::parse_link_frequency(&link))
     }
     fn p2p_is_client(&self) -> Result<bool, String> {
         let info = self.iw(&["dev", "p2p0", "info"])?;
@@ -84,10 +88,10 @@ mod tests {
     fn shared_start_and_failure_roll_back() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("tool"); let log = dir.path().join("calls");
-        let body = format!("#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in 'dev wlan0 link') echo 'freq: 5220';; *'awdlmon0 address'*) exit 1;; esac\n", log.display());
+        let body = format!("#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in 'dev wlan0 link') echo 'Connected to 44:63:c2:60:db:67 (on wlan0)'; printf '\\tfreq: 5220.0\\n';; *'awdlmon0 address'*) exit 1;; esac\n", log.display());
         fs::write(&script,body).unwrap(); fs::set_permissions(&script,fs::Permissions::from_mode(0o755)).unwrap();
         let mut config = Config::default(); config.paths.iw=script.display().to_string(); config.paths.ip=config.paths.iw.clone(); config.paths.awdl_probe=config.paths.iw.clone();
         assert!(RadioCtl { config:&config }.start().is_err());
-        let calls=fs::read_to_string(log).unwrap(); assert!(calls.contains("ctl wlan0 5220 1")); assert!(calls.contains("ctl wlan0 5220 0"));
+        let calls=fs::read_to_string(log).unwrap(); assert!(calls.contains("ctl wlan0 5220 1")); assert!(calls.contains("ctl wlan0 0 0"));
     }
 }

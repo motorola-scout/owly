@@ -165,6 +165,28 @@ pub trait RadioProbe {
 
 /// Read the live state before selecting a mode. Forced shared mode does not
 /// need to query the P2P type; it doesn't take ownership of that interface.
+/// The station frequency from `iw dev wlan0 link`; None when not connected.
+/// iw 6.x prints `freq: 5220.0`, older releases `freq: 5220`.
+pub fn parse_link_frequency(link: &str) -> Option<u32> {
+    if !link.lines().any(|l| l.starts_with("Connected to ")) { return None; }
+    link.lines().find_map(|l| {
+        let v = l.trim().strip_prefix("freq:")?.trim();
+        let mhz: f64 = v.split_whitespace().next()?.parse().ok()?;
+        (mhz >= 2400.0 && mhz < 7200.0).then_some(mhz.round() as u32)
+    })
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::parse_link_frequency;
+    #[test]
+    fn parses_iw_link_output() {
+        assert_eq!(parse_link_frequency("Connected to 44:63:c2:60:db:67 (on wlan0)\n\tSSID: x\n\tfreq: 5220.0\n"), Some(5220));
+        assert_eq!(parse_link_frequency("Connected to 44:63:c2:60:db:67 (on wlan0)\n\tfreq: 2437\n"), Some(2437));
+        assert_eq!(parse_link_frequency("Not connected.\n"), None);
+    }
+}
+
 pub fn probe_selection(probe: &impl RadioProbe, mode: Mode, standalone: u32) -> Result<Selection, String> {
     let frequency = probe.associated_frequency()?;
     let needs_go = mode == Mode::Go || (mode == Mode::Auto && frequency.is_none());
