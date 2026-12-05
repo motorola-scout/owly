@@ -127,10 +127,17 @@ impl System {
     }
 
     fn wiphy_index(&self, phy: &str) -> io::Result<u32> {
-        fs::read_to_string(Path::new("/sys/class/ieee80211").join(phy).join("index"))?
-            .trim()
-            .parse()
-            .map_err(io::Error::other)
+        // sysfs first; Android labels a platform Wi-Fi device's attributes plain `sysfs`, which
+        // system daemons may not read, so fall back to asking nl80211 for the phy by name.
+        if let Ok(s) = fs::read_to_string(Path::new("/sys/class/ieee80211").join(phy).join("index")) {
+            if let Ok(i) = s.trim().parse() {
+                return Ok(i);
+            }
+        }
+        let mut nl = Nl80211::open()?;
+        (0..32)
+            .find(|&i| nl.wiphy(i).is_ok_and(|w| w.name == phy))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no wiphy {phy}")))
     }
 }
 
@@ -188,6 +195,9 @@ impl Ops for System {
     }
 
     fn mac(&self, iface: &str) -> Option<MacAddr> {
+        if let Some(m) = self.interface(iface).and_then(|i| i.mac) {
+            return Some(m);
+        }
         fs::read_to_string(Path::new(NET).join(iface).join("address"))
             .ok()?
             .trim()
@@ -196,11 +206,8 @@ impl Ops for System {
     }
 
     fn index(&self, iface: &str) -> Option<u32> {
-        fs::read_to_string(Path::new(NET).join(iface).join("ifindex"))
-            .ok()?
-            .trim()
-            .parse()
-            .ok()
+        // if_nametoindex is an ioctl, so it needs no sysfs access (see wiphy_index).
+        nix::net::if_::if_nametoindex(iface).ok()
     }
 
     fn exists(&self, iface: &str) -> bool {
