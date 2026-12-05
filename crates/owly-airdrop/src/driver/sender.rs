@@ -315,7 +315,7 @@ pub fn prepare(paths: &[PathBuf], compressor: Compressor) -> io::Result<(Offer, 
         };
         files.push(AskFile {
             name: name.clone(),
-            file_type: sender::uti(name, meta.is_dir()).into(),
+            file_type: std::env::var("SCOUTDROP_FILE_MIMES").ok().and_then(|v| serde_json::from_str::<std::collections::HashMap<String, String>>(&v).ok()).and_then(|m| m.get(&path.to_string_lossy().to_string()).and_then(|v| sender::mime_to_uti(v)).map(str::to_owned)).unwrap_or_else(|| sender::uti(name, meta.is_dir()).into()),
             size: Some(size),
             bom_path: format!("./{name}"),
             is_directory: meta.is_dir(),

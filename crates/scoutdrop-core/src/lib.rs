@@ -56,11 +56,17 @@ pub struct Config {
     pub socket: String,
     pub state_dir: String,
     pub paths: Paths,
+    pub idle_timeout_s: u64,
+    pub allow_shell: bool,
+    pub allowed_uids: Vec<u32>,
+    pub allowed_gids: Vec<u32>,
+    pub max_clients: usize,
+    pub quirks_path: String,
     #[serde(flatten)]
     pub extra: BTreeMap<String, toml::Value>,
 }
 impl Default for Config {
-    fn default() -> Self { Self { mode: Mode::Auto, standalone_freq: 5745, awdl_mac: "2a:11:22:33:44:55".into(), socket: "/dev/socket/scoutdrop".into(), state_dir: "/data/vendor/scoutdrop".into(), paths: Paths::default(), extra: BTreeMap::new() } }
+    fn default() -> Self { Self { mode: Mode::Auto, standalone_freq: 5745, awdl_mac: "2a:11:22:33:44:55".into(), socket: "/dev/socket/scoutdrop".into(), state_dir: "/data/vendor/scoutdrop".into(), paths: Paths::default(), idle_timeout_s: 600, allow_shell: false, allowed_uids: vec![], allowed_gids: vec![5002], max_clients: 32, quirks_path: "/vendor/etc/scoutdrop/drivers.toml".into(), extra: BTreeMap::new() } }
 }
 
 /// Recursively overlay TOML tables; scalar and array values replace the default.
@@ -79,7 +85,13 @@ pub fn parse_config(defaults: &str, overrides: &str) -> Result<Config, String> {
     let mut base: toml::Value = toml::from_str(defaults).map_err(|e| format!("defaults: {e}"))?;
     let overlay: toml::Value = toml::from_str(overrides).map_err(|e| format!("override: {e}"))?;
     merge(&mut base, overlay);
-    base.try_into().map_err(|e| format!("configuration: {e}"))
+    let config: Config = base.try_into().map_err(|e| format!("configuration: {e}"))?;
+    for key in config.extra.keys() {
+        if !["station", "allow_untested", "reconnect_after", "country", "channels", "aggregation", "tx_rate", "hostapd", "tx_amsdu", "tx_air_ahead_us", "tx_air_overhead_us"].contains(&key.as_str()) { eprintln!("warning: unknown config key {key}"); }
+    }
+    for key in config.paths.unknown.keys() { if !["owly", "owlyd"].contains(&key.as_str()) { eprintln!("warning: unknown paths key {key}"); } }
+    if config.max_clients == 0 { return Err("max_clients must be positive".into()); }
+    Ok(config)
 }
 
 #[cfg(test)]

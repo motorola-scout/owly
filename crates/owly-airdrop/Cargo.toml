@@ -23,6 +23,7 @@ tokio = [
     "dep:tempfile",
     "dep:tracing",
     "dep:nix",
+    "dep:serde_json",
 ]
 # An mDNS/DNS-SD responder and browser on one interface, for hosts without a
 # system responder.
@@ -31,6 +32,7 @@ mdns = ["tokio", "dep:socket2"]
 [dependencies]
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 
+serde_json = { version = "1", optional = true }
 getrandom = { version = "0.3", optional = true }
 # Pure Rust, so the driver builds for any target. The application chooses
 # rustls's crypto provider.

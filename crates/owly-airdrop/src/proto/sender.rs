@@ -147,6 +147,19 @@ pub fn upload_head(transfer_id: &str, compressor: Compressor, len: u64) -> Vec<u
     )
 }
 
+/// Translate the common MIME types used by the control protocol to AirDrop UTIs.
+pub fn mime_to_uti(mime: &str) -> Option<&'static str> {
+    Some(match mime {
+        "image/jpeg" => "public.jpeg", "image/png" => "public.png", "image/gif" => "com.compuserve.gif", "image/heic" => "public.heic", "image/heif" => "public.heif", "image/webp" => "org.webmproject.webp", "video/mp4" => "public.mpeg-4", "video/quicktime" => "com.apple.quicktime-movie", "audio/mpeg" => "public.mp3", "application/pdf" => "com.adobe.pdf", "text/plain" => "public.plain-text", "text/html" => "public.html", "application/json" => "public.json", "application/zip" => "public.zip-archive", "text/csv" => "public.comma-separated-values-text", "application/octet-stream" => "public.data", _ => return None,
+    })
+}
+/// Translate an AirDrop UTI into its MIME type, falling back for unknown UTIs.
+pub fn uti_to_mime(uti: &str) -> &'static str {
+    match uti {
+        "public.jpeg" => "image/jpeg", "public.png" => "image/png", "com.compuserve.gif" => "image/gif", "public.heic" => "image/heic", "public.heif" => "image/heif", "org.webmproject.webp" => "image/webp", "public.mpeg-4" => "video/mp4", "com.apple.quicktime-movie" => "video/quicktime", "public.mp3" => "audio/mpeg", "com.adobe.pdf" => "application/pdf", "public.plain-text" => "text/plain", "public.html" => "text/html", "public.json" => "application/json", "public.zip-archive" => "application/zip", "public.comma-separated-values-text" => "text/csv", _ => "application/octet-stream",
+    }
+}
+
 /// A UTI for a file name, from its extension (`FileType`). `public.data`
 /// when unknown.
 pub fn uti(name: &str, is_directory: bool) -> &'static str {

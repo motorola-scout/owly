@@ -121,7 +121,7 @@ impl Config {
             tx_air_ahead_us: self.tx_air_ahead_us.unwrap_or(0),
             tx_air_overhead_us: self.tx_air_overhead_us,
             hostapd: self.hostapd.unwrap_or_else(crate::injection::hostapd),
-            quirks: Quirks::load(Path::new(quirks::OVERRIDES))?,
+            quirks: Quirks::load(Path::new(&std::env::var("SCOUTDROP_QUIRKS_PATH").unwrap_or_else(|_| quirks::OVERRIDES.into())))?,
             run_dir,
         })
     }

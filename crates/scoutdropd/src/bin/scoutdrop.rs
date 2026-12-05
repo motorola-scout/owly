@@ -1,6 +1,6 @@
 #[path = "../ipc.rs"] mod ipc;
 use serde_json::{json,Value};
-use std::{fs::{self,File}, io::{self,BufRead,Write}, os::fd::AsRawFd, os::unix::net::UnixStream, path::Path};
+use std::{fs::File, io::{self,BufRead,Write}, os::fd::AsRawFd, os::unix::net::UnixStream, path::Path};
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args:Vec<String> = std::env::args().skip(1).collect();
     let socket = if args.first().is_some_and(|x|x=="--socket") && args.len()>=2 { args.remove(0); args.remove(0) } else { "/dev/socket/scoutdrop".into() };
@@ -17,14 +17,14 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         "get"=>json!({"cmd":cmd,"key":arg(0)?}),
         "set"=> { let value=arg(1)?; let v=serde_json::from_str::<Value>(value).unwrap_or(json!(value)); json!({"cmd":cmd,"key":arg(0)?,"value":v,"persist":args.iter().any(|x|x=="--persist")}) },
         "log"=>json!({"cmd":cmd,"level":arg(0)?}),
-        "fetch"=>json!({"cmd":cmd,"transfer":arg(0)?,"index":arg(1)?.parse::<usize>()?}),
+        "fetch"=>{ opened.push(File::create(arg(2)?)?); json!({"cmd":cmd,"transfer":arg(0)?,"index":arg(1)?.parse::<usize>()?}) },
         "ack"=>json!({"cmd":cmd,"transfer":arg(0)?}),
         _=>return Err("unknown command".into())
     };
     let sock=UnixStream::connect(socket)?; let (hello,_)=ipc::read_line(&sock)?.ok_or("no hello")?; eprintln!("{hello}");
     ipc::write_line(&sock,&request.to_string(),&opened.iter().map(AsRawFd::as_raw_fd).collect::<Vec<_>>())?;
     if cmd=="receive" { let s=sock.try_clone()?; std::thread::spawn(move || { for line in io::stdin().lock().lines().map_while(Result::ok) { let line=line.trim(); if line=="accept" || line=="decline" { let _=ipc::write_line(&s,&json!({"cmd":line}).to_string(),&[]); } } }); }
-    while let Some((line,mut fds))=ipc::read_line(&sock)? { println!("{line}"); io::stdout().flush()?; let v:Value=serde_json::from_str(&line)?; if cmd=="fetch" { let dir=arg(2)?; fs::create_dir_all(dir)?; let name=Path::new(v["name"].as_str().ok_or("missing name")?).file_name().ok_or("invalid name")?; let fd=fds.pop().ok_or("missing fd")?; let mut input=File::from(fd); let mut output=File::create(Path::new(dir).join(name))?; io::copy(&mut input,&mut output)?; break; } if v.get("ok").is_some() || ["done","result","failed"].contains(&v["event"].as_str().unwrap_or("")) { break; } }
+    while let Some((line,_fds))=ipc::read_line(&sock)? { println!("{line}"); io::stdout().flush()?; let v:Value=serde_json::from_str(&line)?; if (cmd != "receive" && v.get("ok").is_some()) || ["done","result","failed"].contains(&v["event"].as_str().unwrap_or("")) { break; } }
     Ok(())
 }
 

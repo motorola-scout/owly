@@ -772,7 +772,7 @@ async fn run_receiver(
                     }),
                 };
                 emit(serde_json::json!({
-                    "event": "request",
+                    "event": "request", "transfer_id": request.id,
                     "from": request.ask.sender_computer_name,
                     "model": request.ask.sender_model_name,
                     "offer": offer,
@@ -801,8 +801,8 @@ async fn run_receiver(
             ReceiverEvent::Urls { urls, .. } if json() => emit(serde_json::json!({
                 "event": "urls", "urls": urls.iter().map(|u| u.to_string()).collect::<Vec<_>>(),
             })),
-            ReceiverEvent::Received { paths, .. } if json() => emit(serde_json::json!({
-                "event": "received",
+            ReceiverEvent::Received { id, paths } if json() => emit(serde_json::json!({
+                "event": "received", "transfer_id": id,
                 "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             })),
             ReceiverEvent::Failed { reason, .. } if json() => emit(serde_json::json!({
