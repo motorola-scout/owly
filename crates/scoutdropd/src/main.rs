@@ -61,7 +61,11 @@ fn stream(sock: UnixStream, shared: Shared, request: Value, fds: Vec<OwnedFd>) -
     let (config, selection, log_level) = { let s = shared.lock().unwrap(); (s.config.clone(), s.selection.clone(), s.log_level.clone()) };
     if selection.is_none() { return Err("radio is not running".into()); }
     let transfer = format!("{}-{}-{}", now(), std::process::id(), NEXT_ID.fetch_add(1, Ordering::Relaxed));
-    let mut child_cmd = Command::new(owly(&config)); child_cmd.env("SCOUTDROP_OWLY_CONFIG", Path::new(&config.state_dir).join("owly-radio.toml")).env("RUST_LOG", log_level); child_cmd.args(["--socket", &peer(&config)]);
+    let mut child_cmd = Command::new(owly(&config));
+    // Owly keeps its receiver identity under $XDG_STATE_HOME/owly; HOME is "/"
+    // (read-only) for root and unset for init services, so pin it to private state.
+    child_cmd.env("XDG_STATE_HOME", Path::new(&config.state_dir).join("xdg"));
+    child_cmd.env("SCOUTDROP_OWLY_CONFIG", Path::new(&config.state_dir).join("owly-radio.toml")).env("RUST_LOG", log_level); child_cmd.args(["--socket", &peer(&config)]);
     let mut cleanup = None; let mut total = 0u64; let mut mimes = HashMap::new();
     match command {
         "browse" => { child_cmd.args(["browse", "--json", "--no-ble", "--seconds", &request["seconds"].as_u64().unwrap_or(15).to_string()]); }
