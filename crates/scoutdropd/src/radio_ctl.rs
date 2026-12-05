@@ -88,7 +88,7 @@ mod tests {
     fn shared_start_and_failure_roll_back() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("tool"); let log = dir.path().join("calls");
-        let body = format!("#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in 'dev wlan0 link') echo 'Connected to 44:63:c2:60:db:67 (on wlan0)'; printf '\\tfreq: 5220.0\\n';; *'awdlmon0 address'*) exit 1;; esac\n", log.display());
+        let body = format!("#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in 'dev wlan0 link') echo 'Connected to 02:00:00:00:00:01 (on wlan0)'; printf '\\tfreq: 5220.0\\n';; *'awdlmon0 address'*) exit 1;; esac\n", log.display());
         fs::write(&script,body).unwrap(); fs::set_permissions(&script,fs::Permissions::from_mode(0o755)).unwrap();
         let mut config = Config::default(); config.paths.iw=script.display().to_string(); config.paths.ip=config.paths.iw.clone(); config.paths.awdl_probe=config.paths.iw.clone();
         assert!(RadioCtl { config:&config }.start().is_err());

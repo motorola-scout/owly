@@ -181,8 +181,8 @@ mod link_tests {
     use super::parse_link_frequency;
     #[test]
     fn parses_iw_link_output() {
-        assert_eq!(parse_link_frequency("Connected to 44:63:c2:60:db:67 (on wlan0)\n\tSSID: x\n\tfreq: 5220.0\n"), Some(5220));
-        assert_eq!(parse_link_frequency("Connected to 44:63:c2:60:db:67 (on wlan0)\n\tfreq: 2437\n"), Some(2437));
+        assert_eq!(parse_link_frequency("Connected to 02:00:00:00:00:01 (on wlan0)\n\tSSID: x\n\tfreq: 5220.0\n"), Some(5220));
+        assert_eq!(parse_link_frequency("Connected to 02:00:00:00:00:01 (on wlan0)\n\tfreq: 2437\n"), Some(2437));
         assert_eq!(parse_link_frequency("Not connected.\n"), None);
     }
 }
